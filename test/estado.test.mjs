@@ -119,6 +119,63 @@ describe('orca-stack estado (S1, #366)', () => {
     cleanup(home)
   })
 
+  test('single-agent status counts the current model-labelled review for a covered risk path', async () => {
+    const reviews = [review('pi', OLD), review('subagente (gpt-6.3-astra)', HEAD, { extra: '## Cobertura\nLeído: src/a.mjs\nSin leer: nada' })]
+    const world = { prs: [prData(178, { body: 'Implementador: agy\n\nCloses #166', reviews })] }
+    const h = harness(world, { modo: 'un-agente' })
+    assert.equal(await estado(h, ['178'], { json: true }), 0)
+    assert.deepEqual(one(h), { pr: 178, head: HEAD, ok: true, falta: [], merge: MERGE })
+    assert.deepEqual(h.err, [])
+
+    const risky = harness(world, { modo: 'un-agente', review: 'subagente', riesgo: ['src/a.mjs'] })
+    assert.equal(await estado(risky, ['178'], { json: true }), 0)
+    assert.deepEqual(one(risky), { pr: 178, head: HEAD, ok: true, falta: [], merge: MERGE })
+    assert.deepEqual(risky.err, [])
+  })
+
+  test('a current single-agent blocker takes precedence over an older Pi review', async () => {
+    const reviews = [review('pi', OLD), review('subagente (gpt-6.3-astra)', HEAD, { verdict: '1. Conflicting content types' })]
+    const world = { prs: [prData(179, { reviews })] }
+    const h = harness(world, { modo: 'un-agente' })
+    assert.equal(await estado(h, ['179'], { json: true }), 1)
+    const reason = '(a) el review de subagente sobre abc1234 tiene bloqueos'
+    assert.deepEqual(one(h), { pr: 179, head: HEAD, ok: false, falta: [reason], merge: MERGE })
+    assert.deepEqual(h.err, [])
+
+    const human = harness(world, { modo: 'un-agente' })
+    assert.equal(await estado(human, ['179']), 1)
+    assert.deepEqual(human.out, [`#179 #7 codex head=abc1234 ci=green review=subagente@abc1234:bloquea riesgo=no falta=${reason}`])
+    assert.deepEqual(human.err, [])
+  })
+
+  test('a model-labelled subagent cannot authorize a human or multi-agent review', async () => {
+    const reviews = [review('pi', OLD), review('subagente (gpt-6.3-astra)', HEAD)]
+    for (const config of [{ modo: 'un-agente', review: 'humano' }, { modo: 'multiagente' }]) {
+      const h = harness({ prs: [prData(179, { reviews })] }, config)
+      assert.equal(await estado(h, ['179'], { json: true }), 1)
+      assert.deepEqual(one(h), { pr: 179, head: HEAD, ok: false, falta: ['(b) el review de pi nombra el commit def5678, no el head abc1234'], merge: MERGE })
+      assert.deepEqual(h.err, [])
+    }
+  })
+
+  test('a risk review must cover the current head and cannot clear a current blocker', async () => {
+    const who = 'subagente (gpt-6.3-astra)'
+    const config = { modo: 'un-agente', riesgo: ['src/a.mjs'] }
+    for (const reviews of [
+      [review(who, OLD)],
+      [review(who, HEAD.slice(0, 7))],
+      [review(who, HEAD, { extra: '## Cobertura\nSin leer: src/a.mjs' })],
+      [review('pi', HEAD, { verdict: '1. Regression' }), review(who, HEAD)],
+    ]) {
+      const h = harness({ prs: [prData(178, { reviews })] }, config)
+      assert.equal(await estado(h, ['178'], { json: true }), 1)
+      const result = one(h)
+      assert.equal(result.ok, false)
+      assert.ok(result.falta.some(reason => reason.startsWith('(d) ')))
+      assert.deepEqual(h.err, [])
+    }
+  })
+
   test('S1 / #366 Rule 1: a clean review on the head, green CI and no riesgo path: ok, exit 0, exact JSON and human line', async () => {
     const world = { prs: [prData(70, { reviews: [review('agy', HEAD)] })] }
     const h = harness(world)

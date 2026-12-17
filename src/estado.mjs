@@ -76,16 +76,20 @@ const bodiesOf = pr => {
 
 // A review: `Revisor: <agent>` and `Commit: <sha>` among the first five lines of one body. Clean: the first non-empty
 // line after `## BLOQUEA` is `nada`. `Revisor: <agent> (RDD: <lens>, …)` is an RDD review and carries its lenses.
-const reviewOf = body => {
+const reviewOf = (body, allowSubagent) => {
   const lines = markerLines(body)
-  const named = lines.slice(0, 5).map(line => /^Revisor:\s*(\S+)(?:\s+\(RDD:\s*([^()]*)\))?$/i.exec(line)).find(match => match !== null)
+  const named = lines.slice(0, 5).map(line => {
+    const regular = /^Revisor:\s*(\S+)(?:\s+\(RDD:\s*(?<rdd>[^()]*)\))?$/i.exec(line)
+    if (regular || !allowSubagent) return regular
+    return /^Revisor:\s*(subagente)\s+\((?!RDD:)(?<model>[^\s()]+)\)$/i.exec(line)
+  }).find(match => match !== null)
   const commit = commitOf(body, { within: 5 })
   if (!named || !commit) return undefined
   const at = lines.findIndex(line => /^##\s*BLOQUEA\b/i.test(line))
   const verdict = at < 0 ? undefined : lines.slice(at + 1).find(line => line !== '')
-  const lenses = named[2] === undefined ? undefined : named[2].split(',').map(lens => lens.trim().toLowerCase()).filter(lens => lens !== '')
+  const lenses = named.groups?.rdd?.split(',').map(lens => lens.trim().toLowerCase()).filter(lens => lens !== '')
 
-  return { reviewer: named[1].toLowerCase(), commit, clean: verdict?.toLowerCase() === 'nada', verdict, lenses, body }
+  return { reviewer: named[1].toLowerCase(), model: named.groups?.model, commit, clean: verdict?.toLowerCase() === 'nada', verdict, lenses, body }
 }
 
 const blockerReason = review => {
@@ -206,6 +210,7 @@ const riskDeny = (n, file, facts, config, now) => {
     )
   }
   const counting = reviews.filter(review => review.covered)
+  if (counting.some(review => review.model && review.commit === facts.head)) return undefined
   const reviewers = [...new Set(counting.filter(review => review.lenses === undefined).map(review => review.reviewer))]
   const rddReviews = counting.filter(review => review.lenses !== undefined)
   if (rddReviews.some(review => review.lenses.includes('risk'))) return undefined
@@ -511,8 +516,9 @@ const evaluate = (pr, config, root, io, now, ctx, readLogs = false) => {
   const files = (pr.files ?? []).map(file => file?.path).filter(file => typeof file === 'string')
   const risky = riskyFile(files, riesgo)
   const bodies = bodiesOf(pr)
+  const allowSubagent = config.modo === 'un-agente' && (config.review ?? 'subagente') === 'subagente' && ['agy', 'codex'].includes(implementer)
   const posted = bodies.flatMap((body, at) => {
-    const review = reviewOf(body)
+    const review = reviewOf(body, allowSubagent)
     return review ? [{ ...review, at, covered: coverageOf(body, riesgo).counts }] : []
   })
   const requested = one => one.reviewer === 'pi' && rddRequestsOf(bodies.slice(0, one.at), head).some(lenses => sameLenses(lenses, one.lenses))
