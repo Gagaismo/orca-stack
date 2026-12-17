@@ -566,7 +566,7 @@ La marcha fija cuánto explora, delega, consulta y narra `main`. Solo toca la li
 
 En `un-agente`, `main` ejecuta `brief-revision <pr> --modelo <modelo>`, le da al subagente la ruta del brief, el subagente escribe el review en el archivo que el comando imprime, y `main` lo publica con `gh pr review <n> --comment --body-file <file>` y remueve el worktree detached con `git worktree remove <path>`. Si `review` es `"humano"`, `main` solo registra su veredicto (`Revisor: humano`, `Commit: <sha>`). **Sin un review de otro contexto no se mergea.**
 
-Para un PR de `agy` o `codex` en `un-agente` con revisión por subagente, `estado` reconoce `Revisor: subagente (<modelo>)` y `Commit: <sha>`. En rutas de `riesgo` alcanza ese único review independiente si nombra el SHA completo del head actual, cubre las rutas de riesgo y no hay bloqueos vigentes. No reemplaza a Pi en `multiagente` ni cambia las reglas de los PRs escritos por Pi.
+En `un-agente` con revisión por subagente, `estado` reconoce `Revisor: subagente (<modelo>)` y `Commit: <sha>` en PRs de `agy`, `codex` y `pi`. La revisión la hace un contexto distinto del autor, de otra familia si hay una disponible. En rutas de `riesgo` alcanza ese único review independiente si nombra el SHA completo del head actual, cubre las rutas de riesgo y no hay bloqueos vigentes. No reemplaza la revisión humana, la de `multiagente` ni el RDD explícito de Pi (`agentes.pi.review: "rdd"`).
 
 ### 4.8 Review, rebote y merge
 

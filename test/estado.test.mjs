@@ -119,6 +119,46 @@ describe('orca-stack estado (S1, #366)', () => {
     cleanup(home)
   })
 
+  test('single-agent Pi accepts a model-labelled review even without a cross-family worker', async () => {
+    const body = 'Implementador: pi\n\nCloses #161'
+    const extra = '## Cobertura\nLeído: src/a.mjs\nSin leer: nada'
+    const reviews = [review('subagente (gpt-6.3-astra)', HEAD, { extra })]
+    for (const usa of [['pi'], ['agy', 'codex', 'pi']]) {
+      const agentes = { usa, pi: { review: null } }
+      for (const options of [{}, { review: 'subagente', riesgo: ['src/a.mjs'] }]) {
+        const h = harness({ prs: [prData(207, { body, reviews })] }, { modo: 'un-agente', agentes, ...options })
+        assert.equal(await estado(h, ['207'], { json: true }), 0)
+        assert.deepEqual(one(h), { pr: 207, head: HEAD, ok: true, falta: [], merge: MERGE })
+        assert.deepEqual(h.err, [])
+      }
+    }
+  })
+
+  test('a Pi PR still requires an eligible independent review with current risk coverage and green CI', async () => {
+    const body = 'Implementador: pi\n\nCloses #161'
+    const who = 'subagente (gpt-6.3-astra)'
+    const clean = review(who, HEAD, { extra: '## Cobertura\nLeído: src/a.mjs\nSin leer: nada' })
+    for (const { options, reviews, checks, gate } of [
+      { options: { modo: 'multiagente' }, gate: '(d)' },
+      { options: { review: 'humano' }, gate: '(d)' },
+      { options: { agentes: { pi: { review: 'rdd' } } }, gate: '(d)' },
+      { reviews: [review('subagente', HEAD)], gate: '(d)' },
+      { reviews: [review(who, OLD)], gate: '(d)' },
+      { reviews: [review(who, HEAD.slice(0, 7))], gate: '(d)' },
+      { reviews: [review(who, HEAD, { extra: '## Cobertura\nSin leer: src/a.mjs' })], gate: '(d)' },
+      { reviews: [clean, review(who, HEAD, { verdict: '1. Missing mobile QA' })], gate: '(d)' },
+      { checks: [run('test', 'FAILURE')], gate: '(c)' },
+    ]) {
+      const pr = prData(207, { body, reviews: reviews ?? [clean], checks })
+      const h = harness({ prs: [pr] }, { modo: 'un-agente', riesgo: ['src/a.mjs'], ...options })
+      assert.equal(await estado(h, ['207'], { json: true }), 1)
+      const result = one(h)
+      assert.equal(result.ok, false)
+      assert.ok(result.falta.some(reason => reason.startsWith(gate)))
+      assert.deepEqual(h.err, [])
+    }
+  })
+
   test('single-agent status counts the current model-labelled review for a covered risk path', async () => {
     const reviews = [review('pi', OLD), review('subagente (gpt-6.3-astra)', HEAD, { extra: '## Cobertura\nLeído: src/a.mjs\nSin leer: nada' })]
     const world = { prs: [prData(178, { body: 'Implementador: agy\n\nCloses #166', reviews })] }
