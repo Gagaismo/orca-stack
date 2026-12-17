@@ -516,7 +516,8 @@ const evaluate = (pr, config, root, io, now, ctx, readLogs = false) => {
   const files = (pr.files ?? []).map(file => file?.path).filter(file => typeof file === 'string')
   const risky = riskyFile(files, riesgo)
   const bodies = bodiesOf(pr)
-  const allowSubagent = config.modo === 'un-agente' && (config.review ?? 'subagente') === 'subagente' && ['agy', 'codex'].includes(implementer)
+  const allowSubagent = config.modo === 'un-agente' && (config.review ?? 'subagente') === 'subagente' &&
+    !rdd && ['agy', 'codex', 'pi'].includes(implementer)
   const posted = bodies.flatMap((body, at) => {
     const review = reviewOf(body, allowSubagent)
     return review ? [{ ...review, at, covered: coverageOf(body, riesgo).counts }] : []
@@ -529,8 +530,10 @@ const evaluate = (pr, config, root, io, now, ctx, readLogs = false) => {
   const sinReview = marks('Sin review', rdd)
   const sinOnHead = sinReview.filter(mark => namesCommit(mark.commit, head))
   const evidence = /^##\s*Evidencia\b/im.test(normalizeBody(pr.body))
-  // pi's own RDD review counts when main asked for it (only those are in `reviews`); non-RDD reviews on a pi PR must come from a cross-family worker (#488).
-  const isCountingReviewer = one => (implementer === 'pi' ? isCrossFamilyPiReview(config, one.reviewer) : one.reviewer !== implementer)
+  const isCountingReviewer = one => {
+    if (implementer !== 'pi') return one.reviewer !== implementer
+    return one.model !== undefined || isCrossFamilyPiReview(config, one.reviewer)
+  }
   const summarizeCommit = (revList, mainList) => {
     const unsettled = revList.filter(one => !one.clean && !mainList.some(mark => mark.at > one.at))
     const counted = revList.filter(one => one.clean && (one.lenses !== undefined || isCountingReviewer(one)))
